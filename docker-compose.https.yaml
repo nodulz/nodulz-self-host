@@ -3,6 +3,7 @@ services:
     ports: !reset []
     environment:
       NODULZ_PUBLIC_URL: https://${NODULZ_DOMAIN:?}
+      TRUSTED_PROXIES: ${TRUSTED_PROXIES:-loopback,uniquelocal}
   caddy:
     image: caddy:2.10.2-alpine
     restart: unless-stopped

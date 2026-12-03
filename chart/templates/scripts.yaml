@@ -40,7 +40,18 @@ spec:
     - Egress
   ingress: []
   egress:
-    - ports:
+    - to:
+        {{- if .Values.scripts.dnsEgress }}
+        {{- toYaml .Values.scripts.dnsEgress | nindent 8 }}
+        {{- else }}
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+        {{- end }}
+      ports:
         - protocol: UDP
           port: 53
         - protocol: TCP

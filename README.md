@@ -2,11 +2,11 @@
 
 Visual workflow automation with integrations, Infrastructure as Code and execution history.
 
-This repository contains the deployment kit for **Nodulz 0.29.10**. Application sources remain private; installing Nodulz does not require source access, Bun or a registry login. See [NOTICE.txt](NOTICE.txt) for distribution terms.
+This repository contains the deployment kit for **Nodulz 0.29.11**. Application sources remain private; installing Nodulz does not require source access, Bun or a registry login. See [NOTICE.txt](NOTICE.txt) for distribution terms.
 
-- Application image: [`ghcr.io/nodulz/nodulz:0.29.10`](https://github.com/orgs/nodulz/packages/container/package/nodulz), Linux amd64.
-- Helm chart: `oci://ghcr.io/nodulz/charts/nodulz`, version `0.29.10`.
-- [Versioned downloads and SHA-256 checksums](https://github.com/nodulz/nodulz-self-host/releases/tag/v0.29.10).
+- Application image: [`ghcr.io/nodulz/nodulz:0.29.11`](https://github.com/orgs/nodulz/packages/container/package/nodulz), Linux amd64.
+- Helm chart: `oci://ghcr.io/nodulz/charts/nodulz`, version `0.29.11`.
+- [Versioned downloads and SHA-256 checksums](https://github.com/nodulz/nodulz-self-host/releases/tag/v0.29.11).
 - [Installation guide](https://nodulz.com/docs/installation) and [complete environment reference](https://nodulz.com/docs/self-host-configuration), available in French and English.
 
 The image serves the interface and API together on port 3001. The Free edition works without a license key or portal account.
@@ -18,13 +18,13 @@ For MCP clients, set `NODULZ_PUBLIC_URL` to the HTTPS address the client can rea
 With Docker Compose and OpenSSL installed:
 
 ```sh
-git clone --branch v0.29.10 https://github.com/nodulz/nodulz-self-host.git
+git clone --branch v0.29.11 https://github.com/nodulz/nodulz-self-host.git
 cd nodulz-self-host
 sh init.sh
 docker compose -f docker-compose.postgres.yaml up -d
 ```
 
-Enter `0.29.10` when the initializer asks for the version. It creates a private `.env` with the administrator password, both instance encryption/authentication secrets and the database passwords. Use the public URL and administrator credentials configured there to sign in. `docker-compose.yaml` uses SQLite. For a new MySQL 8.4 or MariaDB 11.4 installation, use `docker-compose.mysql.yaml` or `docker-compose.mariadb.yaml` with the generated `MYSQL_PASSWORD`. Each database has a private network endpoint and a dedicated volume. Switching the Compose file does not transfer data between engines.
+Enter `0.29.11` when the initializer asks for the version. It creates a private `.env` with the administrator password, both instance encryption/authentication secrets and the database passwords. Use the public URL and administrator credentials configured there to sign in. `docker-compose.yaml` uses SQLite. For a new MySQL 8.4 or MariaDB 11.4 installation, use `docker-compose.mysql.yaml` or `docker-compose.mariadb.yaml` with the generated `MYSQL_PASSWORD`. Each database has a private network endpoint and a dedicated volume. Switching the Compose file does not transfer data between engines.
 
 For manual configuration, set `ADMIN_PASSWORD` to a unique password of 8-128 characters. The image rejects blank values and the old example `change-me-123`. If startup reports an invalid password, update `.env` and run `docker compose up -d` again with the same Compose files.
 
@@ -36,7 +36,7 @@ Prepare the `nodulz-instance` Secret and `values.yaml` using the [Kubernetes gui
 
 ```sh
 helm install nodulz oci://ghcr.io/nodulz/charts/nodulz \
-  --version 0.29.10 -n nodulz --create-namespace -f values.yaml --wait --timeout 5m
+  --version 0.29.11 -n nodulz --create-namespace -f values.yaml --wait --timeout 5m
 ```
 
 The chart supports SQLite or an external PostgreSQL database. It requires persistent storage and an existing instance Secret.
@@ -44,6 +44,8 @@ The chart supports SQLite or an external PostgreSQL database. It requires persis
 ## Scripts and Infrastructure as Code
 
 Execution requires an explicitly configured runtime: the Docker overlay shares the Docker socket and application data, while Helm's `scripts.enabled` configures Jobs, RBAC and shared storage. Follow the [runtime guide](https://nodulz.com/docs/self-host-operations) before enabling execution.
+
+On cloud VMs using the Docker runtime, block direct container egress to link-local metadata endpoints (`169.254.0.0/16`, including `169.254.169.254`) in the host `DOCKER-USER` firewall chain (for example `iptables -I DOCKER-USER -d 169.254.0.0/16 -j DROP`), or set `SCRIPT_DOCKER_NETWORK=none` / a dedicated filtered Docker network in `.env`. On Kubernetes, the chart installs a `NetworkPolicy` blocking private and link-local ranges automatically.
 
 ### Playwright
 

@@ -2,10 +2,11 @@
 # The host and container must see the same files. This replaces the data mount.
 services:
   nodulz:
-    group_add: ["${DOCKER_GID:?}"]
+    group_add: ["${DOCKER_GID:?Set DOCKER_GID to the group ID owning /var/run/docker.sock (stat -Lc '%g' /var/run/docker.sock)}"]
     environment:
       SCRIPT_RUNTIME: docker
-      NODULZ_DOCKER_HOST_DATA_ROOT: ${NODULZ_HOST_DATA_ROOT:?}
+      SCRIPT_DOCKER_NETWORK: ${SCRIPT_DOCKER_NETWORK:-}
+      NODULZ_DOCKER_HOST_DATA_ROOT: ${NODULZ_DOCKER_HOST_DATA_ROOT:-${NODULZ_HOST_DATA_ROOT:?}}
     volumes:
-      - ${NODULZ_HOST_DATA_ROOT}:/app/data
+      - ${NODULZ_HOST_DATA_ROOT:?}:/app/data
       - /var/run/docker.sock:/var/run/docker.sock
