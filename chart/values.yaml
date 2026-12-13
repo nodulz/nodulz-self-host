@@ -1,7 +1,7 @@
 image:
   repository: ghcr.io/nodulz/nodulz
   tag: ""
-  digest: "sha256:91f4b44826c4a86fe4fa940c7c2b2529b99affa6eb0a0a45c95d2bbff55edbe3"
+  digest: "sha256:4c61725c15c326973513d4a53dc7819641d97dd42c3a96a541ae79f7c3e8e869"
 imagePullSecrets: []
 publicUrl: http://localhost:3001
 database:
