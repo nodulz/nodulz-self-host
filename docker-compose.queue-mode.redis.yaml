@@ -1,0 +1,40 @@
+# Optional authenticated Redis bus overlay for Enterprise Queue Mode.
+# Usage:
+#   REDIS_PASSWORD=$(openssl rand -hex 24)
+#   REDIS_PASSWORD="$REDIS_PASSWORD" docker compose \
+#     -f docker-compose.queue-mode.yaml \
+#     -f docker-compose.queue-mode.redis.yaml up -d --scale worker=3
+
+services:
+  web:
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  worker:
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  scheduler:
+    environment:
+      REDIS_URL: redis://:${REDIS_PASSWORD:?}@redis:6379
+    depends_on:
+      redis:
+        condition: service_healthy
+
+  redis:
+    image: redis:7.4-alpine
+    restart: unless-stopped
+    environment:
+      REDISCLI_AUTH: ${REDIS_PASSWORD:?}
+    command: ["redis-server", "--requirepass", "${REDIS_PASSWORD:?}"]
+    healthcheck:
+      test: [CMD, redis-cli, ping]
+      interval: 5s
+      timeout: 3s
+      retries: 10

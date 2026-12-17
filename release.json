@@ -1,5 +1,5 @@
 {
-  "version": "0.29.15",
-  "image": "ghcr.io/nodulz/nodulz:0.29.15",
-  "digest": "sha256:4c61725c15c326973513d4a53dc7819641d97dd42c3a96a541ae79f7c3e8e869"
+  "version": "0.29.16",
+  "image": "ghcr.io/nodulz/nodulz:0.29.16",
+  "digest": "sha256:c3d1072c2708186e0d25ec2136eeeba8a6d2d96d3dbfb791558ab93530226943"
 }

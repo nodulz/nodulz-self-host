@@ -2,11 +2,11 @@
 
 Visual workflow automation with integrations, Infrastructure as Code and execution history.
 
-This repository contains the deployment kit for **Nodulz 0.29.15**. Application sources remain private; installing Nodulz does not require source access, Bun or a registry login. See [NOTICE.txt](NOTICE.txt) for distribution terms.
+This repository contains the deployment kit for **Nodulz 0.29.16**. Application sources remain private; installing Nodulz does not require source access, Bun or a registry login. See [NOTICE.txt](NOTICE.txt) for distribution terms.
 
-- Application image: [`ghcr.io/nodulz/nodulz:0.29.15`](https://github.com/orgs/nodulz/packages/container/package/nodulz), Linux amd64.
-- Helm chart: `oci://ghcr.io/nodulz/charts/nodulz`, version `0.29.15`.
-- [Versioned downloads and SHA-256 checksums](https://github.com/nodulz/nodulz-self-host/releases/tag/v0.29.15).
+- Application image: [`ghcr.io/nodulz/nodulz:0.29.16`](https://github.com/orgs/nodulz/packages/container/package/nodulz), Linux amd64.
+- Helm chart: `oci://ghcr.io/nodulz/charts/nodulz`, version `0.29.16`.
+- [Versioned downloads and SHA-256 checksums](https://github.com/nodulz/nodulz-self-host/releases/tag/v0.29.16).
 - [Installation guide](https://nodulz.com/docs/installation) and [complete environment reference](https://nodulz.com/docs/self-host-configuration), available in French and English.
 
 The image serves the interface and API together on port 3001. The Free edition works without a license key or portal account.
@@ -18,13 +18,13 @@ For MCP clients, set `NODULZ_PUBLIC_URL` to the HTTPS address the client can rea
 With Docker Compose and OpenSSL installed:
 
 ```sh
-git clone --branch v0.29.15 https://github.com/nodulz/nodulz-self-host.git
+git clone --branch v0.29.16 https://github.com/nodulz/nodulz-self-host.git
 cd nodulz-self-host
 sh init.sh
 docker compose -f docker-compose.postgres.yaml up -d
 ```
 
-Enter `0.29.15` when the initializer asks for the version. It creates a private `.env` with the administrator password, both instance encryption/authentication secrets and the database passwords. Use the public URL and administrator credentials configured there to sign in. `docker-compose.yaml` uses SQLite. For a new MySQL 8.4 or MariaDB 11.4 installation, use `docker-compose.mysql.yaml` or `docker-compose.mariadb.yaml` with the generated `MYSQL_PASSWORD`. Each database has a private network endpoint and a dedicated volume. Switching the Compose file does not transfer data between engines.
+Enter `0.29.16` when the initializer asks for the version. It creates a private `.env` with the administrator password, both instance encryption/authentication secrets and the database passwords. Use the public URL and administrator credentials configured there to sign in. `docker-compose.yaml` uses SQLite. For a new MySQL 8.4 or MariaDB 11.4 installation, use `docker-compose.mysql.yaml` or `docker-compose.mariadb.yaml` with the generated `MYSQL_PASSWORD`. Each database has a private network endpoint and a dedicated volume. Switching the Compose file does not transfer data between engines.
 
 For manual configuration, set `ADMIN_PASSWORD` to a unique password of 8-128 characters. The image rejects blank values and the old example `change-me-123`. If startup reports an invalid password, update `.env` and run `docker compose up -d` again with the same Compose files.
 
@@ -36,10 +36,22 @@ Prepare the `nodulz-instance` Secret and `values.yaml` using the [Kubernetes gui
 
 ```sh
 helm install nodulz oci://ghcr.io/nodulz/charts/nodulz \
-  --version 0.29.15 -n nodulz --create-namespace -f values.yaml --wait --timeout 5m
+  --version 0.29.16 -n nodulz --create-namespace -f values.yaml --wait --timeout 5m
 ```
 
 The chart supports SQLite or an external PostgreSQL database. It requires persistent storage and an existing instance Secret.
+
+## Scaling, High Availability and Queue Mode
+
+The same single Docker image (`ghcr.io/nodulz/nodulz`) supports three progressive topologies:
+
+1. **Solo / Self-host (Free+, default):** one container (`NODULZ_ROLE=all`) with SQLite, PostgreSQL, MySQL or MariaDB. Single-node Docker with PostgreSQL works out of the box with zero extra services; set `NODULZ_CLUSTER_BUS=memory` if you prefer no PostgreSQL `LISTEN` connection.
+2. **Multi-replica High Availability without Redis (Free+):** run 2+ identical containers (`NODULZ_ROLE=all`) against PostgreSQL (recommended, automatic `LISTEN/NOTIFY` bus) or MySQL/MariaDB. Migrations, trigger leader election, realtime collaboration, workflow queue claiming and graceful `SIGTERM` draining (`503 /api/ready`) coordinate automatically. In Helm, set `replicas: 2` (or more) with an external database and `persistence.accessMode: ReadWriteMany` for multi-node clusters; the Deployment automatically switches to `RollingUpdate`.
+3. **Distributed Queue Mode (Enterprise):** split the same image into dedicated `web`, `worker` and `scheduler` roles (`NODULZ_ROLE=web|worker|scheduler` or `nodulz start --role=...`), with an optional `REDIS_URL` pub/sub bus for high throughput. On first boot before license activation, `web` stays reachable so administrators can activate the Enterprise license in **Settings → License**, after which `worker` and `scheduler` pods automatically leave standby and become ready.
+   - **Docker Compose:** `docker compose -f docker-compose.queue-mode.yaml up -d --scale worker=3` (add `-f docker-compose.queue-mode.redis.yaml` with `REDIS_PASSWORD` for authenticated Redis).
+   - **Helm:** set `queueMode.enabled=true` and `persistence.accessMode=ReadWriteMany` (or `persistence.shared=true` for an existing RWX claim; put authenticated `REDIS_URL` in `existingSecret` and sticky-session annotations in `ingress.annotations`).
+
+**En français.** L'image unique couvre trois modes progressifs : **Solo** (Free+, défaut, y compris Docker mono-nœud avec PostgreSQL), **HA multi-réplique sans Redis** (Free+, `NODULZ_ROLE=all` avec PostgreSQL `LISTEN/NOTIFY` automatique et `RollingUpdate`) et **Queue Mode distribué** (Enterprise uniquement : rôles dédiés `web`, `worker`, `scheduler` et bus `REDIS_URL` optionnel).
 
 ## Scripts and Infrastructure as Code
 

@@ -4,13 +4,77 @@
 {{- if and (ne .Values.database.driver "sqlite") (not .Values.existingSecret) }}
 {{- fail "An external database requires existingSecret with connection and encryption secrets" }}
 {{- end }}
+{{- $replicas := int (.Values.replicas | default 1) }}
+{{- if and (eq .Values.database.driver "sqlite") (gt $replicas 1) }}
+{{- fail "Multi-replica HA (replicas > 1) requires an external database (postgres, mysql or mariadb)" }}
+{{- end }}
+{{- if and (eq .Values.database.driver "sqlite") .Values.queueMode.enabled }}
+{{- fail "Enterprise Queue Mode (queueMode.enabled=true) requires an external database (postgres, mysql or mariadb)" }}
+{{- end }}
+{{- $accessMode := .Values.persistence.accessMode | default "ReadWriteOnce" }}
+{{- $pvcShared := or (eq $accessMode "ReadWriteMany") (.Values.persistence.shared | default false) }}
+{{- if and (or (gt $replicas 1) .Values.queueMode.enabled) (not $pvcShared) (not .Values.persistence.allowSingleNodeRwo) }}
+{{- fail "Multi-replica HA and Queue Mode require persistence.accessMode=ReadWriteMany (or persistence.shared=true for an existing RWX claim) to avoid Multi-Attach errors across nodes; set persistence.allowSingleNodeRwo=true only on single-node clusters" }}
+{{- end }}
+{{- if and .Values.cluster .Values.cluster.redisUrl (contains "@" .Values.cluster.redisUrl) }}
+{{- fail "cluster.redisUrl must not embed credentials in values.yaml; provide authenticated REDIS_URL inside existingSecret instead" }}
+{{- end }}
+{{- define "nodulz.commonEnv" -}}
+{{- $root := .root -}}
+{{- $mountScripts := .mountScripts -}}
+{{- $accessMode := $root.Values.persistence.accessMode | default "ReadWriteOnce" -}}
+{{- $pvcShared := or (eq $accessMode "ReadWriteMany") ($root.Values.persistence.shared | default false) -}}
+- {name: NODULZ_PUBLIC_URL, value: {{ $root.Values.publicUrl | quote }}}
+- {name: DATABASE_DRIVER, value: {{ $root.Values.database.driver | quote }}}
+{{- if and $root.Values.cluster $root.Values.cluster.bus (ne $root.Values.cluster.bus "auto") }}
+- {name: NODULZ_CLUSTER_BUS, value: {{ $root.Values.cluster.bus | quote }}}
+{{- end }}
+{{- if and $root.Values.cluster $root.Values.cluster.redisUrl }}
+- {name: REDIS_URL, value: {{ $root.Values.cluster.redisUrl | quote }}}
+{{- end }}
+{{- if and $root.Values.cluster (gt (int ($root.Values.cluster.shutdownDrainMs | default 0)) 0) }}
+- {name: NODULZ_SHUTDOWN_DRAIN_MS, value: {{ $root.Values.cluster.shutdownDrainMs | quote }}}
+{{- end }}
+{{- if and $root.Values.scripts.enabled $mountScripts }}
+- {name: SCRIPT_RUNTIME, value: kubernetes}
+- {name: NODULZ_DATA_PVC, value: {{ $root.Values.persistence.existingClaim | default $root.Release.Name | quote }}}
+{{- if $pvcShared }}
+- {name: KUBERNETES_DATA_PVC_SHARED, value: "true"}
+{{- end }}
+- name: KUBERNETES_NAMESPACE
+  valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
+- name: KUBERNETES_NODE_NAME
+  valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
+{{- else }}
+- {name: SCRIPT_RUNTIME, value: docker}
+{{- end }}
+{{- with $root.Values.extraEnv }}
+{{- toYaml . | nindent 0 }}
+{{- end }}
+{{- with $root.Values.playwright.image }}
+- {name: PLAYWRIGHT_IMAGE, value: {{ . | quote }}}
+{{- end }}
+{{- if $root.Values.playwright.enabled }}
+- {name: PLAYWRIGHT_PROXY, value: {{ printf "http://%s-playwright:3128" $root.Release.Name | quote }}}
+- {name: PLAYWRIGHT_KUBE_SECCOMP, value: {{ required "playwright.seccompProfile is required" $root.Values.playwright.seccompProfile | quote }}}
+- {name: PLAYWRIGHT_GIT_ORIGINS, value: {{ $root.Values.playwright.gitOrigins | quote }}}
+{{- end }}
+{{- end -}}
+{{- if not .Values.queueMode.enabled }}
+{{- $useRolling := and (ne .Values.database.driver "sqlite") (gt $replicas 1) }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}
 spec:
-  replicas: 1
+  replicas: {{ $replicas }}
+  {{- if $useRolling }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: 0, maxSurge: 1}
+  {{- else }}
   strategy: {type: Recreate}
+  {{- end }}
   selector:
     matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
   template:
@@ -37,29 +101,7 @@ spec:
             capabilities: {drop: [ALL]}
           ports: [{name: http, containerPort: 3001}]
           env:
-            - {name: NODULZ_PUBLIC_URL, value: {{ .Values.publicUrl | quote }}}
-            - {name: DATABASE_DRIVER, value: {{ .Values.database.driver | quote }}}
-            {{- if .Values.scripts.enabled }}
-            - {name: SCRIPT_RUNTIME, value: kubernetes}
-            - {name: NODULZ_DATA_PVC, value: {{ .Values.persistence.existingClaim | default .Release.Name | quote }}}
-            - name: KUBERNETES_NAMESPACE
-              valueFrom: {fieldRef: {fieldPath: metadata.namespace}}
-            - name: KUBERNETES_NODE_NAME
-              valueFrom: {fieldRef: {fieldPath: spec.nodeName}}
-            {{- else }}
-            - {name: SCRIPT_RUNTIME, value: docker}
-            {{- end }}
-            {{- with .Values.extraEnv }}
-            {{- toYaml . | nindent 12 }}
-            {{- end }}
-            {{- with .Values.playwright.image }}
-            - {name: PLAYWRIGHT_IMAGE, value: {{ . | quote }}}
-            {{- end }}
-            {{- if .Values.playwright.enabled }}
-            - {name: PLAYWRIGHT_PROXY, value: {{ printf "http://%s-playwright:3128" .Release.Name | quote }}}
-            - {name: PLAYWRIGHT_KUBE_SECCOMP, value: {{ required "playwright.seccompProfile is required" .Values.playwright.seccompProfile | quote }}}
-            - {name: PLAYWRIGHT_GIT_ORIGINS, value: {{ .Values.playwright.gitOrigins | quote }}}
-            {{- end }}
+            {{- include "nodulz.commonEnv" (dict "root" . "mountScripts" true) | nindent 12 }}
           {{- if .Values.existingSecret }}
           envFrom: [{secretRef: {name: {{ .Values.existingSecret }}}}]
           {{- end }}
@@ -79,13 +121,142 @@ spec:
         - name: data
           persistentVolumeClaim:
             claimName: {{ .Values.persistence.existingClaim | default .Release.Name }}
+{{- if and .Values.cluster .Values.cluster.pdb .Values.cluster.pdb.enabled (gt $replicas 1) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ .Release.Name }}
+spec:
+  minAvailable: 1
+  {{- if semverCompare ">=1.27-0" .Capabilities.KubeVersion.Version }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  {{- end }}
+  selector:
+    matchLabels: {app.kubernetes.io/instance: {{ .Release.Name }}}
+{{- end }}
+{{- else }}
+{{- range $role := list "web" "worker" "scheduler" }}
+{{- $roleConfig := index $.Values.queueMode $role }}
+{{- $roleReplicas := int ($roleConfig.replicas | default 1) }}
+{{- $workerHpa := and (eq $role "worker") $.Values.queueMode.worker.hpa $.Values.queueMode.worker.hpa.enabled }}
+{{- $mountScripts := ne $role "scheduler" }}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $role }}
+spec:
+  {{- if not $workerHpa }}
+  replicas: {{ $roleReplicas }}
+  {{- end }}
+  strategy:
+    type: RollingUpdate
+    rollingUpdate: {maxUnavailable: {{ if eq $role "web" }}0{{ else }}1{{ end }}, maxSurge: 1}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: {{ $role }}
+  template:
+    metadata:
+      labels:
+        app.kubernetes.io/instance: {{ $.Release.Name }}
+        app.kubernetes.io/component: {{ $role }}
+    spec:
+      serviceAccountName: {{ $.Release.Name }}
+      automountServiceAccountToken: {{ and $.Values.scripts.enabled $mountScripts }}
+      terminationGracePeriodSeconds: 60
+      {{- with $.Values.imagePullSecrets }}
+      imagePullSecrets: {{ toYaml . | nindent 8 }}
+      {{- end }}
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 1000
+        runAsGroup: 1000
+        fsGroup: 1000
+        seccompProfile: {type: RuntimeDefault}
+      containers:
+        - name: nodulz
+          image: "{{ $.Values.image.repository }}{{ if $.Values.image.digest }}@{{ $.Values.image.digest }}{{ else }}:{{ $.Values.image.tag | default $.Chart.AppVersion }}{{ end }}"
+          securityContext:
+            allowPrivilegeEscalation: false
+            capabilities: {drop: [ALL]}
+          ports: [{name: http, containerPort: 3001}]
+          env:
+            - {name: NODULZ_ROLE, value: {{ $role | quote }}}
+            {{- if and (eq $role "worker") (gt (int ($roleConfig.maxActive | default 0)) 0) }}
+            - {name: WORKFLOW_WORKER_MAX_ACTIVE, value: {{ $roleConfig.maxActive | quote }}}
+            {{- end }}
+            {{- include "nodulz.commonEnv" (dict "root" $ "mountScripts" $mountScripts) | nindent 12 }}
+          {{- if $.Values.existingSecret }}
+          envFrom: [{secretRef: {name: {{ $.Values.existingSecret }}}}]
+          {{- end }}
+          volumeMounts: [{name: data, mountPath: /app/data}]
+          startupProbe:
+            httpGet: {path: /api/health, port: http}
+            periodSeconds: 5
+            failureThreshold: 60
+          readinessProbe:
+            httpGet: {path: /api/ready, port: http}
+            timeoutSeconds: 3
+          livenessProbe:
+            httpGet: {path: /api/health, port: http}
+            timeoutSeconds: 3
+          resources: {{ toYaml $.Values.resources | nindent 12 }}
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: {{ $.Values.persistence.existingClaim | default $.Release.Name }}
+{{- if and $.Values.cluster $.Values.cluster.pdb $.Values.cluster.pdb.enabled (ne $role "scheduler") (or $workerHpa (gt $roleReplicas 1)) }}
+---
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: {{ printf "%s-%s" $.Release.Name $role }}
+spec:
+  minAvailable: 1
+  {{- if semverCompare ">=1.27-0" $.Capabilities.KubeVersion.Version }}
+  unhealthyPodEvictionPolicy: AlwaysAllow
+  {{- end }}
+  selector:
+    matchLabels:
+      app.kubernetes.io/instance: {{ $.Release.Name }}
+      app.kubernetes.io/component: {{ $role }}
+{{- end }}
+{{- end }}
+{{- if and .Values.queueMode.worker.hpa .Values.queueMode.worker.hpa.enabled }}
+---
+apiVersion: autoscaling/v2
+kind: HorizontalPodAutoscaler
+metadata:
+  name: {{ printf "%s-worker" .Release.Name }}
+spec:
+  scaleTargetRef:
+    apiVersion: apps/v1
+    kind: Deployment
+    name: {{ printf "%s-worker" .Release.Name }}
+  minReplicas: {{ .Values.queueMode.worker.hpa.minReplicas | default 2 }}
+  maxReplicas: {{ .Values.queueMode.worker.hpa.maxReplicas | default 10 }}
+  metrics:
+    - type: Resource
+      resource:
+        name: cpu
+        target:
+          type: Utilization
+          averageUtilization: {{ .Values.queueMode.worker.hpa.targetCPUUtilizationPercentage | default 70 }}
+{{- end }}
+{{- end }}
 ---
 apiVersion: v1
 kind: Service
 metadata:
   name: {{ .Release.Name }}
 spec:
-  selector: {app.kubernetes.io/instance: {{ .Release.Name }}}
+  selector:
+    app.kubernetes.io/instance: {{ .Release.Name }}
+    {{- if .Values.queueMode.enabled }}
+    app.kubernetes.io/component: web
+    {{- end }}
   ports: [{name: http, port: 3001, targetPort: http}]
 ---
 apiVersion: v1
@@ -100,7 +271,7 @@ metadata:
   name: {{ .Release.Name }}
   annotations: {helm.sh/resource-policy: keep}
 spec:
-  accessModes: [ReadWriteOnce]
+  accessModes: [{{ $accessMode }}]
   {{- if .Values.persistence.storageClass }}
   storageClassName: {{ .Values.persistence.storageClass | quote }}
   {{- end }}
@@ -113,6 +284,9 @@ apiVersion: networking.k8s.io/v1
 kind: Ingress
 metadata:
   name: {{ .Release.Name }}
+  {{- with .Values.ingress.annotations }}
+  annotations: {{ toYaml . | nindent 4 }}
+  {{- end }}
 spec:
   {{- if .Values.ingress.className }}
   ingressClassName: {{ .Values.ingress.className }}

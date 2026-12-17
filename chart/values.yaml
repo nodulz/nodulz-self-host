@@ -1,9 +1,11 @@
 image:
   repository: ghcr.io/nodulz/nodulz
   tag: ""
-  digest: "sha256:4c61725c15c326973513d4a53dc7819641d97dd42c3a96a541ae79f7c3e8e869"
+  digest: "sha256:c3d1072c2708186e0d25ec2136eeeba8a6d2d96d3dbfb791558ab93530226943"
 imagePullSecrets: []
 publicUrl: http://localhost:3001
+# Replicas for all-in-one mode (Free+ HA requires an external database and ReadWriteMany storage across nodes).
+replicas: 1
 database:
   driver: sqlite
 # Instance Secret: ADMIN_USERNAME, ADMIN_EMAIL, ADMIN_PASSWORD,
@@ -13,7 +15,38 @@ existingSecret: ""
 persistence:
   existingClaim: ""
   storageClass: ""
+  accessMode: ReadWriteOnce
+  # Set true when using a ReadWriteMany PVC (including existingClaim) so Kubernetes script Jobs run across nodes.
+  shared: false
+  # Set true only on single-node Kubernetes clusters (k3s/kind) when using ReadWriteOnce with >1 pod.
+  allowSingleNodeRwo: false
   size: 10Gi
+cluster:
+  # auto (default): PostgreSQL LISTEN/NOTIFY (Free+) or Redis when REDIS_URL + Enterprise license are active.
+  bus: auto
+  # Optional non-authenticated Redis URL (put authenticated redis://user:pass@host URLs in existingSecret as REDIS_URL).
+  redisUrl: ""
+  # Optional grace delay (ms) after /api/ready flips to 503 on SIGTERM before closing connections.
+  shutdownDrainMs: 0
+  # Optional PodDisruptionBudget (minAvailable: 1) for multi-replica HA / Queue Mode deployments.
+  pdb:
+    enabled: false
+# Enterprise Queue Mode: split the single image into dedicated web, worker and scheduler Deployments.
+queueMode:
+  enabled: false
+  web:
+    replicas: 2
+  worker:
+    replicas: 2
+    # Optional per-worker concurrent root run cap (0 inherits global WORKFLOW_MAX_ACTIVE).
+    maxActive: 0
+    hpa:
+      enabled: false
+      minReplicas: 2
+      maxReplicas: 10
+      targetCPUUtilizationPercentage: 70
+  scheduler:
+    replicas: 1
 scripts:
   enabled: false
   # Override for clusters using NodeLocal DNSCache or custom DNS namespaces/labels.
@@ -31,6 +64,8 @@ ingress:
   className: ""
   host: ""
   tlsSecret: ""
+  # Optional Ingress annotations (e.g. sticky-session cookies for multi-replica Socket.IO).
+  annotations: {}
 resources:
   requests: {cpu: 100m, memory: 256Mi}
   limits: {memory: 1Gi}

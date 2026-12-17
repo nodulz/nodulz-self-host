@@ -1,0 +1,76 @@
+name: nodulz
+# Enterprise Queue Mode: single Nodulz image split across dedicated web, worker and scheduler roles.
+# Usage (PostgreSQL LISTEN/NOTIFY bus, no Redis):
+#   docker compose -f docker-compose.queue-mode.yaml up -d --scale worker=3
+# Optional high-throughput authenticated Redis bus (Enterprise):
+#   docker compose -f docker-compose.queue-mode.yaml -f docker-compose.queue-mode.redis.yaml up -d --scale worker=3
+#
+# Note: docker-compose.docker.yaml / docker-compose.https.yaml target the standalone `nodulz` service.
+# For Docker script execution on workers in Queue Mode, mount /var/run/docker.sock, bind-mount
+# NODULZ_HOST_DATA_ROOT to /app/data and set SCRIPT_RUNTIME=docker + group_add on the `worker` service
+# (and place a TLS reverse proxy in front of `web`).
+
+x-nodulz-common: &nodulz-common
+  image: ghcr.io/nodulz/nodulz:${NODULZ_VERSION:?}
+  restart: unless-stopped
+  init: true
+  env_file: .env
+  environment: &nodulz-env
+    NODULZ_PUBLIC_URL: ${NODULZ_PUBLIC_URL:?}
+    ADMIN_PASSWORD: ${ADMIN_PASSWORD:?}
+    BETTER_AUTH_SECRET: ${BETTER_AUTH_SECRET:?}
+    CREDENTIALS_ENCRYPTION_KEY: ${CREDENTIALS_ENCRYPTION_KEY:?}
+    DATABASE_DRIVER: postgres
+    DATABASE_URL: postgresql://nodulz:${POSTGRES_PASSWORD:?}@postgres:5432/nodulz
+    NODULZ_CLUSTER_BUS: ${NODULZ_CLUSTER_BUS:-auto}
+    REDIS_URL: ${REDIS_URL:-}
+    NODULZ_SHUTDOWN_DRAIN_MS: ${NODULZ_SHUTDOWN_DRAIN_MS:-3000}
+  depends_on:
+    postgres:
+      condition: service_healthy
+  volumes:
+    - nodulz_data:/app/data
+  security_opt: [no-new-privileges:true]
+  cap_drop: [ALL]
+  stop_grace_period: 60s
+
+services:
+  web:
+    <<: *nodulz-common
+    environment:
+      <<: *nodulz-env
+      NODULZ_ROLE: web
+    ports:
+      - "${NODULZ_PORT:-3001}:3001"
+
+  worker:
+    <<: *nodulz-common
+    environment:
+      <<: *nodulz-env
+      NODULZ_ROLE: worker
+      WORKFLOW_WORKER_MAX_ACTIVE: ${WORKFLOW_WORKER_MAX_ACTIVE:-4}
+
+  scheduler:
+    <<: *nodulz-common
+    environment:
+      <<: *nodulz-env
+      NODULZ_ROLE: scheduler
+
+  postgres:
+    image: postgres:17.6-bookworm
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: nodulz
+      POSTGRES_USER: nodulz
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: [CMD-SHELL, "pg_isready -U nodulz -d nodulz"]
+      interval: 5s
+      timeout: 5s
+      retries: 20
+
+volumes:
+  nodulz_data:
+  postgres_data:
